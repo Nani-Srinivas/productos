@@ -1,0 +1,14 @@
+# Reverse proxy for docker-compose.prod.yml. Caddy gets and renews the HTTPS certificate by itself.
+# DOMAIN comes from .env (for example productos.example.com). The DNS A record must point at this server first.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# The API lives under /api/v1, so browser and API share one origin and no CORS preflight is needed.
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

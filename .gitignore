@@ -1,9 +1,27 @@
+# secrets and local config (the *.example files stay tracked)
 .env
+.env.local
+.env.*.local
+
+# dependencies and build output
 node_modules/
 .next/
+out/
+dist/
+*.egg-info/
 __pycache__/
 *.pyc
 .venv/
+venv/
+*.tsbuildinfo
+
+# tools and editors
 .ruff_cache/
 .pytest_cache/
-*.tsbuildinfo
+.coverage
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.zip

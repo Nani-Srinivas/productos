@@ -1,0 +1,6 @@
+# Keep line endings as LF so Dockerfiles and scripts work when built from a Windows checkout.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

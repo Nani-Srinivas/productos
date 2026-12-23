@@ -1,0 +1,35 @@
+# Production overlay: HTTPS on one domain, nothing but ports 80/443 open, containers restart on their own.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Needs Docker Compose 2.24 or newer (for `!reset`). Set DOMAIN, WEB_ORIGIN and PUBLIC_API_URL in .env first (docs/DEPLOYMENT.md).
+name: productos
+
+services:
+  db:
+    restart: unless-stopped
+    ports: !reset []
+  redis:
+    restart: unless-stopped
+  api:
+    restart: unless-stopped
+    ports: !reset []
+  worker:
+    restart: unless-stopped
+  web:
+    restart: unless-stopped
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, web]
+
+volumes:
+  caddy_data:
+  caddy_config:
