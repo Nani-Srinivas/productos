@@ -1,0 +1,80 @@
+# ProductOS: Postgres (pgvector), migrations, API, worker, MCP servers and the web app.
+#   make env     # writes .env with fresh secrets
+#   make up      # builds and starts everything
+# Web app: http://localhost:3000   API docs: http://localhost:8000/docs
+name: productos
+
+x-backend: &backend
+  build: ./backend
+  env_file: .env
+  environment: &backend-env
+    DATABASE_URL: postgresql+asyncpg://productos_app:${APP_DB_PASSWORD}@db:5432/productos
+    MIGRATION_DATABASE_URL: postgresql+psycopg2://productos:${POSTGRES_PASSWORD}@db:5432/productos
+    REDIS_URL: redis://redis:6379/0
+    CORS_ORIGINS: ${WEB_ORIGIN:-http://localhost:3000}
+    USE_PGVECTOR: "true"
+    CHECKPOINTER: postgres
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: productos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: productos
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U productos -d productos"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports: ["127.0.0.1:5432:5432"]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      RUN_WORKER_IN_API: "false"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      db: { condition: service_healthy }
+    ports: ["8000:8000"]
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.workers.runner"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      db: { condition: service_healthy }
+
+  # Optional: the four MCP servers over HTTP. Start with `make up-mcp`, and set MCP_TRANSPORT=http in .env.
+  mcp:
+    <<: *backend
+    profiles: ["mcp"]
+    command: ["python", "-m", "app.mcp_servers.standalone"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      db: { condition: service_healthy }
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api/v1}
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:

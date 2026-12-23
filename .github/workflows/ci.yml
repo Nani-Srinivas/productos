@@ -1,0 +1,42 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: productos, POSTGRES_PASSWORD: productos, POSTGRES_DB: productos }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U productos" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+asyncpg://productos_app:productos_app@localhost:5432/productos
+      MIGRATION_DATABASE_URL: postgresql+psycopg2://productos:productos@localhost:5432/productos
+      APP_DB_PASSWORD: productos_app
+      LLM_PROVIDER: mock
+      CHECKPOINTER: memory
+      USE_PGVECTOR: "true"
+      ENABLE_FAULT_INJECTION: "true"   # the benchmark injects faults; this flag is off in every deployment
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: ruff check app
+      - run: alembic upgrade head
+      # 100 scenarios against a real Postgres with row-level security; fails the build if any release gate fails.
+      - run: python -m app.evals.runner 100
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
