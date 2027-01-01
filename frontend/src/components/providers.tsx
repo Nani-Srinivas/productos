@@ -5,6 +5,7 @@ import { AuthProvider } from "@/lib/auth";
 import { ToastProvider } from "./toast";
 import { EvidenceProvider } from "./evidence";
 import { ApiError } from "@/lib/api";
+import { ApiGate } from "./api-gate";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [qc] = useState(() => new QueryClient({
@@ -12,7 +13,9 @@ export function Providers({ children }: { children: ReactNode }) {
   }));
   return (
     <QueryClientProvider client={qc}>
-      <AuthProvider><ToastProvider><EvidenceProvider>{children}</EvidenceProvider></ToastProvider></AuthProvider>
+      <ApiGate>
+        <AuthProvider><ToastProvider><EvidenceProvider>{children}</EvidenceProvider></ToastProvider></AuthProvider>
+      </ApiGate>
     </QueryClientProvider>
   );
 }

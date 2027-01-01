@@ -2,15 +2,108 @@
 
 ProductOS is four things that run together: a Postgres database (with pgvector), the API, a background worker, and the web app. Vercel alone cannot host all of that, because the API and the worker are long-running Python processes and the database has to be Postgres with row-level security. There are three realistic ways to publish it.
 
-> **Not tested yet.** The Docker images and the files in this guide have not been built or run by the author. Expect to fix small things on the first deploy, and run the checklist at the end before real users sign up.
+> **Tested status.** The free route (Neon, Render, Vercel) has been followed end to end. The Docker Compose route, `docker-compose.prod.yml` and the Caddyfile have not been built or run, so expect to fix small things on a first deploy there. Run the checklist at the end before real users sign up.
 
 | Option | Effort | Good for |
 |---|---|---|
+| **Free: Neon + Render + Vercel** | Low | A portfolio or demo that costs nothing. Steps below. |
 | **A. One server with Docker Compose and Caddy** | Low | A demo or a small team. One bill, one place to look. |
 | **B. Self-hosted "Vercel" (Coolify, Dokploy)** | Low once the server exists | Push to Git and it deploys, with a dashboard, on your own server. |
 | **C. Split: Vercel for the web app, another host for the API** | Medium | You want Vercel's preview deploys for the front end. |
 
-## A. One server with Docker Compose (recommended)
+## Free hosting: Neon (database) + Render (API) + Vercel (web app)
+
+This costs nothing and needs no card. The API runs the background worker inside the same process (`RUN_WORKER_IN_API` defaults to true) and Redis is optional, so three free services are enough. Use `LLM_PROVIDER=mock` so there is no model bill.
+
+**Free-tier behaviour to expect:** Render's free API sleeps after about 15 minutes without traffic, so the first request after a quiet period takes 30 to 60 seconds. The web app covers this with a "Waking up the server" screen (`frontend/src/components/api-gate.tsx`) that polls `/api/v1/health`, then `/api/v1/health/ready`, and opens the app when both answer. A free UptimeRobot monitor on `/api/v1/health` every 5 minutes keeps the API from sleeping at all. Render's free plan has 512 MB of RAM. Neon pauses an idle database and wakes it on the next query.
+
+### 1. Make three secrets
+Run these in PowerShell or any terminal with Python. Each prints one random value. Keep them, and never commit them.
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(24))"                          # APP_DB_PASSWORD
+python -c "import secrets; print(secrets.token_urlsafe(48))"                          # JWT_SECRET
+python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"   # SECRETS_KEY
+```
+Do not change `JWT_SECRET` or `SECRETS_KEY` once people have signed up: a new `JWT_SECRET` logs everyone out, and a new `SECRETS_KEY` makes saved integration credentials unreadable.
+
+### 2. Create the database on Neon
+Sign up at neon.tech and create a project. In **Connection details**, turn **Connection pooling off** and copy the host, user, password and database name. The string looks like `postgresql://neondb_owner:<password>@ep-xxxx-pooler.<region>.aws.neon.tech/neondb?sslmode=require`. **Remove `-pooler` from the host.** The app needs the direct connection.
+
+### 3. Create the tables (run once, from your computer)
+Render's free plan has no pre-deploy command, so run the migration yourself. From the `backend` folder:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1          # if scripts are blocked: Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+pip install -e .
+
+$h  = "ep-xxxx.<region>.aws.neon.tech"   # the Neon host without -pooler
+$db = "neondb"
+$env:APP_DB_PASSWORD        = "<APP_DB_PASSWORD>"
+$env:MIGRATION_DATABASE_URL = "postgresql+psycopg2://neondb_owner:<neon-owner-password>@${h}/${db}?sslmode=require"
+$env:DATABASE_URL           = "postgresql+asyncpg://productos_app:$($env:APP_DB_PASSWORD)@${h}/${db}?ssl=require"
+$env:USE_PGVECTOR           = "false"
+
+alembic upgrade head
+alembic current          # must print: 0001_initial (head)
+```
+`alembic upgrade head` prints nothing when it succeeds. The migration creates a restricted database user, `productos_app`, with the password you set. Print the finished app connection string with `$env:DATABASE_URL`, because you need it in the next step. On macOS or Linux use `export` and `source .venv/bin/activate`.
+
+To look inside the database from your computer, use `psql "postgresql://neondb_owner:<password>@<host>/<db>?sslmode=require" -c "\dt"`, which should list about 38 tables, or connect with DBeaver or pgAdmin using the same string.
+
+### 4. Deploy the API on Render
+**New → Web Service**, connect the GitHub repository, then:
+
+| Setting | Value |
+|---|---|
+| Language | Docker |
+| Root Directory | `backend` |
+| Dockerfile Path | `./Dockerfile` |
+| Docker Build Context Directory | `.` |
+| Instance type | Free |
+| Health Check Path (under Advanced) | `/api/v1/health` |
+
+Environment variables (use **Add from .env** and paste, with no quotes):
+
+```
+ENVIRONMENT=production
+DATABASE_URL=postgresql+asyncpg://productos_app:<APP_DB_PASSWORD>@<host without -pooler>/<db>?ssl=require
+APP_DB_PASSWORD=<APP_DB_PASSWORD>
+JWT_SECRET=<JWT_SECRET>
+SECRETS_KEY=<SECRETS_KEY>
+LLM_PROVIDER=mock
+USE_PGVECTOR=false
+CHECKPOINTER=memory
+ENABLE_FAULT_INJECTION=false
+PORT=8000
+CORS_ORIGINS=http://localhost:3000
+```
+Deploy. When it is live, `https://<name>.onrender.com/api/v1/health` returns an ok message and `/docs` shows the API docs. The root address `/` shows `{"detail":"Not Found"}`, which is normal.
+
+### 5. Deploy the web app on Vercel
+**Add New → Project**, import the repository, set **Root Directory** to `frontend`, and add the environment variable `NEXT_PUBLIC_API_URL=https://<name>.onrender.com/api/v1`. Deploy.
+
+### 6. Let the API accept the web app
+In Render, change `CORS_ORIGINS` to the Vercel address, for example `https://productos-xxxx.vercel.app` (no slash at the end), then **Save, rebuild and deploy**.
+
+### 7. Use it
+Open the Vercel address and **sign up again**: the deployed app has its own empty database, so local accounts and data do not exist there. Then choose **Load fictional demo data** on Overview and open **New chat**. If you add a custom domain or a Vercel preview URL, add it to `CORS_ORIGINS` too (comma separated).
+
+### When something goes wrong
+
+| Symptom | Cause and fix |
+|---|---|
+| Render logs: `relation "jobs" does not exist` | The tables are not in the database Render connects to. Run step 3 against that database and check `alembic current`. |
+| `alembic` is not recognized | The virtual environment is not active. Activate it and run `pip install -e .`. |
+| Sign-up fails with a CORS message in the browser console | `CORS_ORIGINS` in Render does not match the Vercel address exactly. |
+| Requests go to `localhost` or the wrong address | `NEXT_PUBLIC_API_URL` is wrong. It is baked in at build time, so change it and redeploy on Vercel. |
+| `password authentication failed for user "productos_app"` | `APP_DB_PASSWORD` and the password inside `DATABASE_URL` differ. Make them the same. |
+| First page load takes a minute | Render's free API was asleep. A free uptime monitor (UptimeRobot) pinging `/api/v1/health` every 5 minutes keeps it awake. |
+
+If a database password ever appears in a chat, screenshot or commit, reset it in Neon (**Roles → Reset password**) and update the connection strings.
+
+## A. One server with Docker Compose
 
 You need a Linux server (2 vCPU and 4 GB RAM is enough; any VPS) with Docker, and a domain.
 

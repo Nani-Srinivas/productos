@@ -59,6 +59,21 @@ cd ../frontend && cp .env.example .env.local && npm install && npm run dev
 
 `USE_PGVECTOR=false` and `CHECKPOINTER=memory` are for databases without the extension. The compose file uses the real pgvector and Postgres checkpointer settings.
 
+## Screenshots
+
+**New chat, before a question.** The whole flow is drawn switched off, with the chat box floating at the bottom.
+
+![New chat, waiting for a question (dark)](docs/images/chat-idle-dark.png)
+
+**While it runs.** The orchestrator has planned, the four specialists are working through their MCP servers, and each tool call lights up as it happens.
+
+![New chat, a run in progress](docs/images/chat-running-dark.png)
+
+**After the run.** The outcome card shows the ranked result, the seven evidence checks and "Waiting for your decision". Dark and light themes:
+
+![New chat, finished run (dark)](docs/images/chat-done-dark.png)
+![New chat, finished run (light)](docs/images/chat-done-light.png)
+
 ## New chat and replay
 
 **New chat** is the quickest way to see what the system does. It opens as a picture of the whole flow, switched off, with a chat box floating at the bottom.
@@ -86,8 +101,19 @@ Set `LLM_PROVIDER=anthropic` (or `openai`) and the matching API key in `.env`, t
 
 ## Publishing it
 
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers three routes: one server with Docker Compose and automatic HTTPS (`docker-compose.prod.yml`), a self-hosted Vercel-style dashboard such as Coolify or Dokploy, and Vercel for the web app with the API on another host. The Docker images have not been built yet, so treat the first deploy as a test.
+**Free, no card:** Neon (database), Render (API and worker in one process) and Vercel (web app), using the mock model. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) has every step, the exact settings and a troubleshooting table. In short:
+
+1. Generate `APP_DB_PASSWORD`, `JWT_SECRET` and `SECRETS_KEY`.
+2. Create a Neon project and note its direct (non-pooled) connection details.
+3. From `backend/`, run `alembic upgrade head` against Neon.
+4. Deploy `backend/` on Render as a Docker web service with the environment variables from the guide.
+5. Deploy `frontend/` on Vercel with `NEXT_PUBLIC_API_URL` pointing at the Render API.
+6. Put the Vercel address in Render's `CORS_ORIGINS`, then sign up and load the demo data.
+
+The free API sleeps when idle, so the first request after a quiet spell takes up to a minute. The web app handles this: on load it pings the API and shows a "Waking up the server" screen with progress, then opens the sign-in page once the API answers. To keep it awake, add a free UptimeRobot monitor on `/api/v1/health` every 5 minutes.
+
+**Your own server:** the same guide covers Docker Compose with automatic HTTPS (`docker-compose.prod.yml`, not yet built or run) and Coolify or Dokploy.
 
 ## Status
 
-Working and exercised: the backend pipeline against the benchmark, and the web app end to end in a browser (sign-up, demo data, investigations, replay, approvals), all with the mock provider. Not yet exercised: a real LLM provider, the Linear, Jira, Intercom and PostHog connectors, pgvector, the Postgres checkpointer, the Docker images and the New chat screen. There is no unit-test suite. The full list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+Working and exercised: the backend pipeline against the benchmark, the web app end to end in a browser (sign-up, demo data, investigations, replay, approvals, New chat), and a free deployment on Neon, Render and Vercel, all with the mock provider. Not yet exercised: a real LLM provider, the Linear, Jira, Intercom and PostHog connectors, pgvector, the Postgres checkpointer and the Docker images. There is no unit-test suite. The full list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
